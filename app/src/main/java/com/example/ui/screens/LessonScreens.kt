@@ -1,0 +1,968 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.R
+import com.example.domain.engine.QuestionGrader
+import com.example.domain.model.*
+import com.example.media.OfflineTtsController
+import com.example.media.TtsPlaybackState
+import com.example.media.YouTubeEmbedPlayer
+import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.LearningModeBadge
+import com.example.ui.theme.Emerald600
+import com.example.util.StudyClock
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LessonRunnerScreen(
+    occurrence: ScheduledOccurrence,
+    bookmarks: List<BookmarkItem>,
+    difficultWordIds: Set<String>,
+    ttsController: OfflineTtsController,
+    onMarkOpened: () -> Unit,
+    onCompleteSession: (
+        pkg: ContentPackage,
+        day: PackageDay,
+        startedAtIso: String,
+        durationSeconds: Long,
+        answers: List<QuestionAnswerSnapshot>,
+        spellingAttempts: Int,
+        spellingCorrect: Int,
+    ) -> Unit,
+    onToggleBookmark: (ContentPackage, PackageDay, ref: String, title: String, excerpt: String) -> Unit,
+    onToggleDifficultWord: (ContentPackage, PackageDay, SpellingWord, attempts: Int, correct: Int) -> Unit,
+    onAssignContent: () -> Unit,
+    onBack: () -> Unit,
+) {
+    BackHandler {
+        ttsController.stop()
+        onBack()
+    }
+
+    val startedAtMillis = remember(occurrence.occurrenceId) { System.currentTimeMillis() }
+    val startedAtIso = remember(occurrence.occurrenceId) { StudyClock.nowIsoUtc() }
+
+    LaunchedEffect(occurrence.occurrenceId) {
+        if (occurrence.contentState is OccurrenceContentState.LessonReady && !occurrence.isCompleted) {
+            onMarkOpened()
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { ttsController.stop() }
+    }
+
+    Scaffold(
+        contentWindowInsets = WindowInsets.safeDrawing,
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(occurrence.schedule.sectionName, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            occurrence.subject?.name ?: "",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+                navigationIcon = {
+                    IconButton(onClick = {
+                        ttsController.stop()
+                        onBack()
+                    }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back from lesson")
+                    }
+                },
+                actions = {
+                    LearningModeBadge(occurrence.schedule.learningMode, modifier = Modifier.padding(end = 12.dp))
+                },
+            )
+        },
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+        ) {
+            when (val cs = occurrence.contentState) {
+                is OccurrenceContentState.ContentNotAssigned,
+                is OccurrenceContentState.PackageMissing -> {
+                    Box(Modifier.padding(20.dp)) {
+                        EmptyStateCard(
+                            icon = Icons.Default.Inventory2,
+                            title = stringResource(R.string.content_not_assigned),
+                            subtitle = "This study section does not have a matching ${occurrence.schedule.learningMode.label} JSON package yet.",
+                            actionLabel = stringResource(R.string.add_learning_content),
+                            onAction = onAssignContent,
+                        )
+                    }
+                }
+                is OccurrenceContentState.SequenceExhausted -> {
+                    Box(Modifier.padding(20.dp)) {
+                        EmptyStateCard(
+                            icon = Icons.Default.EventRepeat,
+                            title = stringResource(R.string.import_next_week),
+                            subtitle = "All lessons in '${cs.contentPackage.title}' have been reached. Import the next weekly package or adjust sequence behavior in Schedule.",
+                            actionLabel = stringResource(R.string.add_learning_content),
+                            onAction = onAssignContent,
+                        )
+                    }
+                }
+                is OccurrenceContentState.WeekdayMissingInPackage -> {
+                    Box(Modifier.padding(20.dp)) {
+                        EmptyStateCard(
+                            icon = Icons.Default.EventBusy,
+                            title = "No ${cs.weekday.displayName} entry",
+                            subtitle = "'${cs.contentPackage.title}' has no lesson matching ${cs.weekday.displayName}.",
+                            actionLabel = stringResource(R.string.add_learning_content),
+                            onAction = onAssignContent,
+                        )
+                    }
+                }
+                is OccurrenceContentState.RestDay -> {
+                    Box(Modifier.padding(20.dp)) {
+                        EmptyStateCard(
+                            icon = Icons.Default.SelfImprovement,
+                            title = "Scheduled Rest Day",
+                            subtitle = "Today is marked as a rest day in '${cs.contentPackage.title}'. Take time to recharge!",
+                            actionLabel = "Back to Dashboard",
+                            onAction = onBack,
+                        )
+                    }
+                }
+                is OccurrenceContentState.LessonReady -> {
+                    val pkg = cs.contentPackage
+                    val day = cs.day
+                    LaunchedEffect(pkg.language) {
+                        ttsController.setLanguageTag(pkg.language)
+                    }
+
+                    fun durationSec() = ((System.currentTimeMillis() - startedAtMillis) / 1000L).coerceAtLeast(1L)
+
+                    when (val content = day.content) {
+                        is DayContent.NotesQuizContent -> NotesLessonBody(
+                            pkg = pkg,
+                            day = day,
+                            content = content,
+                            bookmarks = bookmarks,
+                            onToggleBookmark = { ref, title, excerpt ->
+                                onToggleBookmark(pkg, day, ref, title, excerpt)
+                            },
+                            onComplete = { answers ->
+                                onCompleteSession(pkg, day, startedAtIso, durationSec(), answers, 0, 0)
+                            },
+                        )
+                        is DayContent.ReadingContent -> ReadingLessonBody(
+                            pkg = pkg,
+                            day = day,
+                            content = content,
+                            bookmarks = bookmarks,
+                            ttsController = ttsController,
+                            onToggleBookmark = { ref, title, excerpt ->
+                                onToggleBookmark(pkg, day, ref, title, excerpt)
+                            },
+                            onComplete = { answers ->
+                                onCompleteSession(pkg, day, startedAtIso, durationSec(), answers, 0, 0)
+                            },
+                        )
+                        is DayContent.SpellingContent -> SpellingLessonBody(
+                            pkg = pkg,
+                            day = day,
+                            content = content,
+                            difficultWordIds = difficultWordIds,
+                            ttsController = ttsController,
+                            onToggleDifficult = { word, att, cor ->
+                                onToggleDifficultWord(pkg, day, word, att, cor)
+                            },
+                            onComplete = { attempts, correct ->
+                                onCompleteSession(pkg, day, startedAtIso, durationSec(), emptyList(), attempts, correct)
+                            },
+                        )
+                        is DayContent.VideoContent -> VideoLessonBody(
+                            pkg = pkg,
+                            day = day,
+                            content = content,
+                            onComplete = { answers ->
+                                onCompleteSession(pkg, day, startedAtIso, durationSec(), answers, 0, 0)
+                            },
+                        )
+                        DayContent.EmptyRestContent -> Unit
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotesLessonBody(
+    pkg: ContentPackage,
+    day: PackageDay,
+    content: DayContent.NotesQuizContent,
+    bookmarks: List<BookmarkItem>,
+    onToggleBookmark: (ref: String, title: String, excerpt: String) -> Unit,
+    onComplete: (List<QuestionAnswerSnapshot>) -> Unit,
+) {
+    var markedCompleteOnly by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Text(
+            text = day.topic.ifBlank { pkg.title },
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+        )
+
+        content.noteBlocks.forEach { block ->
+            val ref = "block:${block.blockId}"
+            val isBookmarked = bookmarks.any {
+                it.packageId == pkg.packageId && it.dayId == day.dayId && it.blockOrPassageRef == ref
+            }
+            val blockExcerpt = when (block) {
+                is NoteBlock.Heading -> block.text
+                is NoteBlock.Paragraph -> block.text
+                is NoteBlock.BulletList -> block.items.joinToString(" • ")
+                is NoteBlock.NumberedList -> block.items.joinToString(" • ")
+            }
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        when (block) {
+                            is NoteBlock.Heading -> Text(
+                                text = block.text,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            is NoteBlock.Paragraph -> Text(
+                                text = block.text,
+                                style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp),
+                            )
+                            is NoteBlock.BulletList -> block.items.forEach { item ->
+                                Text(
+                                    text = "• $item",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    modifier = Modifier.padding(start = 6.dp),
+                                )
+                            }
+                            is NoteBlock.NumberedList -> block.items.forEachIndexed { idx, item ->
+                                Text(
+                                    text = "${idx + 1}. $item",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    modifier = Modifier.padding(start = 6.dp),
+                                )
+                            }
+                        }
+                    }
+                    IconButton(
+                        onClick = { onToggleBookmark(ref, day.topic, blockExcerpt) },
+                    ) {
+                        Icon(
+                            imageVector = if (isBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                            contentDescription = if (isBookmarked) "Remove note bookmark" else "Bookmark note",
+                            tint = if (isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+
+        if (content.questions.isNotEmpty()) {
+            HorizontalDivider()
+            QuestionFlowSection(
+                questions = content.questions,
+                onSubmitAttempt = onComplete,
+            )
+        } else {
+            Button(
+                onClick = {
+                    markedCompleteOnly = true
+                    onComplete(emptyList())
+                },
+                enabled = !markedCompleteOnly,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(if (markedCompleteOnly) "Notes Completed" else "Mark Notes Completed")
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReadingLessonBody(
+    pkg: ContentPackage,
+    day: PackageDay,
+    content: DayContent.ReadingContent,
+    bookmarks: List<BookmarkItem>,
+    ttsController: OfflineTtsController,
+    onToggleBookmark: (ref: String, title: String, excerpt: String) -> Unit,
+    onComplete: (List<QuestionAnswerSnapshot>) -> Unit,
+) {
+    val ttsState by ttsController.state.collectAsState()
+    var showVoicePicker by remember { mutableStateOf(false) }
+    var activePassageText by remember(day.dayId) {
+        mutableStateOf(content.passages.joinToString("\n\n") { "${it.title}. ${it.body}" })
+    }
+    var readingCompletedOnly by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        // Offline TTS Controls Card
+        Card(
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+            ),
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(Icons.Default.RecordVoiceOver, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Text("Offline Read Aloud", style = MaterialTheme.typography.titleSmall)
+                    }
+                    OutlinedButton(onClick = { showVoicePicker = true }) {
+                        Text("Voice")
+                    }
+                }
+
+                if (ttsState.missingVoiceMessage != null) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = ttsState.missingVoiceMessage!!,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                            TextButton(onClick = { ttsController.openAndroidTtsSettings() }) {
+                                Text("Open Android Speech Settings")
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        onClick = {
+                            when (ttsState.playbackState) {
+                                TtsPlaybackState.IDLE -> ttsController.speakPassage(activePassageText)
+                                TtsPlaybackState.SPEAKING -> ttsController.pause()
+                                TtsPlaybackState.PAUSED -> ttsController.resume()
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = when (ttsState.playbackState) {
+                                TtsPlaybackState.SPEAKING -> Icons.Default.Pause
+                                else -> Icons.Default.PlayArrow
+                            },
+                            contentDescription = null,
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            when (ttsState.playbackState) {
+                                TtsPlaybackState.IDLE -> "Play"
+                                TtsPlaybackState.SPEAKING -> "Pause"
+                                TtsPlaybackState.PAUSED -> "Resume"
+                            }
+                        )
+                    }
+                    OutlinedButton(onClick = { ttsController.stop() }) {
+                        Icon(Icons.Default.Stop, contentDescription = "Stop reading")
+                    }
+                    OutlinedButton(onClick = {
+                        if (ttsState.totalChunks == 0) ttsController.speakPassage(activePassageText)
+                        else ttsController.restart()
+                    }) {
+                        Icon(Icons.Default.Replay, contentDescription = "Restart reading")
+                    }
+                }
+
+                // Rate & Pitch
+                Column {
+                    Text(
+                        "Speed: ${String.format("%.2fx", ttsState.speechRate)}",
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                    Slider(
+                        value = ttsState.speechRate,
+                        onValueChange = { ttsController.setSpeechRate(it) },
+                        valueRange = 0.5f..2.0f,
+                    )
+                    Text(
+                        "Pitch: ${String.format("%.2f", ttsState.speechPitch)}",
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                    Slider(
+                        value = ttsState.speechPitch,
+                        onValueChange = { ttsController.setPitch(it) },
+                        valueRange = 0.5f..2.0f,
+                    )
+                    if (ttsState.supportsIndependentVolume) {
+                        Text(
+                            "Speech Volume: ${(ttsState.speechVolume * 100).toInt()}% (device media volume also applies)",
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                        Slider(
+                            value = ttsState.speechVolume,
+                            onValueChange = { ttsController.setSpeechVolume(it) },
+                            valueRange = 0.0f..1.0f,
+                        )
+                    } else {
+                        Text(
+                            "Device media volume controls speech sound.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Passages
+        content.passages.forEach { passage ->
+            val ref = "passage:${passage.passageId}"
+            val isBookmarked = bookmarks.any {
+                it.packageId == pkg.packageId && it.dayId == day.dayId && it.blockOrPassageRef == ref
+            }
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(passage.title, style = MaterialTheme.typography.headlineSmall)
+                            val meta = listOfNotNull(
+                                passage.level,
+                                passage.estimatedReadingMinutes?.let { "$it min read" },
+                            ).joinToString(" • ")
+                            if (meta.isNotBlank()) {
+                                Text(
+                                    text = meta,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.secondary,
+                                )
+                            }
+                        }
+                        IconButton(onClick = {
+                            onToggleBookmark(ref, passage.title, passage.body)
+                        }) {
+                            Icon(
+                                imageVector = if (isBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                                contentDescription = "Bookmark passage",
+                                tint = if (isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    passage.body.split("\n").filter { it.isNotBlank() }.forEach { para ->
+                        Text(
+                            text = para,
+                            style = MaterialTheme.typography.bodyLarge.copy(
+                                fontSize = 17.sp,
+                                lineHeight = 28.sp,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+
+        if (content.questions.isNotEmpty()) {
+            HorizontalDivider()
+            QuestionFlowSection(
+                questions = content.questions,
+                onSubmitAttempt = onComplete,
+            )
+        } else {
+            Button(
+                onClick = {
+                    readingCompletedOnly = true
+                    onComplete(emptyList())
+                },
+                enabled = !readingCompletedOnly,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(if (readingCompletedOnly) "Reading Completed" else "Complete Reading")
+            }
+        }
+    }
+
+    if (showVoicePicker) {
+        AlertDialog(
+            onDismissRequest = { showVoicePicker = false },
+            title = { Text("Installed Offline Voices") },
+            text = {
+                if (ttsState.availableOfflineVoices.isEmpty()) {
+                    Text("No offline voices detected. Open Android Speech Settings to download an offline voice.")
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .heightIn(max = 320.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        ttsState.availableOfflineVoices.forEach { v ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                RadioButton(
+                                    selected = ttsState.selectedVoiceName == v.name,
+                                    onClick = {
+                                        ttsController.selectVoice(v.name)
+                                        showVoicePicker = false
+                                    },
+                                )
+                                Text(v.displayLabel, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { ttsController.openAndroidTtsSettings() }) {
+                    Text("Speech Settings")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showVoicePicker = false }) { Text("Close") }
+            },
+        )
+    }
+}
+
+private fun OfflineTtsController.setPitch(pitch: Float) = setSpeechPitch(pitch)
+
+@Composable
+private fun SpellingLessonBody(
+    pkg: ContentPackage,
+    day: PackageDay,
+    content: DayContent.SpellingContent,
+    difficultWordIds: Set<String>,
+    ttsController: OfflineTtsController,
+    onToggleDifficult: (SpellingWord, attempts: Int, correct: Int) -> Unit,
+    onComplete: (attempts: Int, correct: Int) -> Unit,
+) {
+    val words = content.words
+    if (words.isEmpty()) return
+
+    var currentIndex by remember(day.dayId) { mutableIntStateOf(0) }
+    var listMode by remember { mutableStateOf(false) }
+    var hideWord by remember(currentIndex, day.dayId) { mutableStateOf(true) }
+    var typedSpelling by remember(currentIndex, day.dayId) { mutableStateOf("") }
+    var lastCheckPassed by remember(currentIndex, day.dayId) { mutableStateOf<Boolean?>(null) }
+    var totalAttempts by remember(day.dayId) { mutableIntStateOf(0) }
+    var totalCorrect by remember(day.dayId) { mutableIntStateOf(0) }
+    val perWordAttempts = remember(day.dayId) { mutableStateMapOf<String, Int>() }
+    val perWordCorrect = remember(day.dayId) { mutableStateMapOf<String, Int>() }
+    var sessionSaved by remember(day.dayId) { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = day.topic.ifBlank { "Spelling Practice" },
+                style = MaterialTheme.typography.titleLarge,
+            )
+            TextButton(onClick = { listMode = !listMode }) {
+                Text(if (listMode) "Practice Card" else "Browse Word List (${words.size})")
+            }
+        }
+
+        // Accuracy Summary
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+            shape = RoundedCornerShape(12.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("Attempts: $totalAttempts", style = MaterialTheme.typography.labelLarge)
+                Text("Correct: $totalCorrect", style = MaterialTheme.typography.labelLarge, color = Emerald600)
+                val acc = if (totalAttempts > 0) (totalCorrect * 100) / totalAttempts else 0
+                Text("Accuracy: $acc%", style = MaterialTheme.typography.labelLarge)
+            }
+        }
+
+        if (listMode) {
+            words.forEachIndexed { idx, w ->
+                Card(
+                    onClick = {
+                        currentIndex = idx
+                        listMode = false
+                    },
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(w.word, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text(w.amharicMeaning, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary)
+                            if (!w.pronunciation.isNullOrBlank()) {
+                                Text(w.pronunciation, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        IconButton(onClick = { ttsController.speakWord(w.word) }) {
+                            Icon(Icons.Default.VolumeUp, contentDescription = "Pronounce ${w.word}")
+                        }
+                    }
+                }
+            }
+        } else {
+            val word = words[currentIndex.coerceIn(0, words.lastIndex)]
+            val isDifficult = word.wordId in difficultWordIds
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "Word ${currentIndex + 1} of ${words.size}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.secondary,
+                        )
+                        Row {
+                            IconButton(onClick = { ttsController.speakWord(word.word) }) {
+                                Icon(Icons.Default.VolumeUp, contentDescription = "Pronounce word")
+                            }
+                            IconButton(
+                                onClick = {
+                                    onToggleDifficult(
+                                        word,
+                                        perWordAttempts[word.wordId] ?: 0,
+                                        perWordCorrect[word.wordId] ?: 0,
+                                    )
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = if (isDifficult) Icons.Default.Star else Icons.Default.StarBorder,
+                                    contentDescription = if (isDifficult) "Unmark difficult word" else "Mark word as difficult",
+                                    tint = if (isDifficult) Color(0xFFD97706) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+
+                    // Word reveal / hide
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = if (hideWord && lastCheckPassed != false) "•••••• (Hidden for practice)" else word.word,
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        TextButton(onClick = { hideWord = !hideWord }) {
+                            Text(if (hideWord) "Reveal Word" else "Hide Word")
+                        }
+                    }
+
+                    if (!word.pronunciation.isNullOrBlank()) {
+                        Text(
+                            text = "Pronunciation: ${word.pronunciation}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    // Exact Amharic / Ethiopic meaning
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text("Amharic Meaning", style = MaterialTheme.typography.labelSmall)
+                            Text(
+                                text = word.amharicMeaning,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        }
+                    }
+
+                    if (!word.englishDefinition.isNullOrBlank()) {
+                        Text(
+                            text = "Definition: ${word.englishDefinition}",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                    Text(
+                        text = "Example: ${if (hideWord && lastCheckPassed == null) maskWord(word.exampleSentence, word.word) else word.exampleSentence}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    word.additionalExamples.forEach { ex ->
+                        Text(
+                            text = "• ${if (hideWord && lastCheckPassed == null) maskWord(ex, word.word) else ex}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    HorizontalDivider()
+
+                    OutlinedTextField(
+                        value = typedSpelling,
+                        onValueChange = { typedSpelling = it },
+                        label = { Text("Type the English spelling") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("spelling_input"),
+                    )
+
+                    if (lastCheckPassed == true) {
+                        Text(
+                            text = "Correct! Well spelled.",
+                            color = Emerald600,
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                    } else if (lastCheckPassed == false) {
+                        Text(
+                            text = "Not quite. Correct spelling: ${word.word} — try typing it again!",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+
+                    Button(
+                        onClick = {
+                            val ok = QuestionGrader.compareSpelling(
+                                input = typedSpelling,
+                                expected = word.word,
+                                caseInsensitive = word.caseInsensitiveSpelling,
+                            )
+                            totalAttempts++
+                            perWordAttempts[word.wordId] = (perWordAttempts[word.wordId] ?: 0) + 1
+                            if (ok) {
+                                totalCorrect++
+                                perWordCorrect[word.wordId] = (perWordCorrect[word.wordId] ?: 0) + 1
+                            }
+                            lastCheckPassed = ok
+                        },
+                        enabled = typedSpelling.isNotBlank(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("check_spelling_button"),
+                    ) {
+                        Text("Check Spelling")
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (currentIndex > 0) {
+                    OutlinedButton(
+                        onClick = { currentIndex-- },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Previous Word") }
+                }
+                if (currentIndex < words.lastIndex) {
+                    Button(
+                        onClick = { currentIndex++ },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Next Word") }
+                } else {
+                    Button(
+                        onClick = {
+                            sessionSaved = true
+                            onComplete(totalAttempts, totalCorrect)
+                        },
+                        enabled = !sessionSaved,
+                        modifier = Modifier.weight(1f),
+                    ) { Text(if (sessionSaved) "Saved!" else "Finish & Save") }
+                }
+            }
+        }
+    }
+}
+
+private fun maskWord(sentence: String, word: String): String {
+    if (word.isBlank()) return sentence
+    return sentence.replace(Regex("\\b${Regex.escape(word)}\\b", RegexOption.IGNORE_CASE), "_____")
+}
+
+@Composable
+private fun VideoLessonBody(
+    pkg: ContentPackage,
+    day: PackageDay,
+    content: DayContent.VideoContent,
+    onComplete: (List<QuestionAnswerSnapshot>) -> Unit,
+) {
+    var selectedVideoIdx by remember(day.dayId) { mutableIntStateOf(0) }
+    val videos = content.videos
+    if (videos.isEmpty()) return
+    val currentVideo = videos[selectedVideoIdx.coerceIn(0, videos.lastIndex)]
+    var watchedSaved by remember(currentVideo.videoId) { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        if (videos.size > 1) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                videos.forEachIndexed { idx, v ->
+                    FilterChip(
+                        selected = selectedVideoIdx == idx,
+                        onClick = { selectedVideoIdx = idx },
+                        label = { Text("Video ${idx + 1}") },
+                    )
+                }
+            }
+        }
+
+        Text(
+            text = currentVideo.title,
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+        )
+
+        YouTubeEmbedPlayer(
+            youtubeUrl = currentVideo.youtubeUrl,
+            videoTitle = currentVideo.title,
+        )
+
+        if (currentVideo.description.isNotBlank()) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Text(
+                    text = currentVideo.description,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(14.dp),
+                )
+            }
+        }
+
+        if (currentVideo.questions.isNotEmpty()) {
+            HorizontalDivider()
+            QuestionFlowSection(
+                questions = currentVideo.questions,
+                onSubmitAttempt = onComplete,
+            )
+        } else {
+            Button(
+                onClick = {
+                    watchedSaved = true
+                    onComplete(emptyList())
+                },
+                enabled = !watchedSaved,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(if (watchedSaved) "Lesson Completed" else "Mark Video Lesson Completed")
+            }
+        }
+    }
+}

@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">StudyPath</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_schedule">Schedule</string>
+    <string name="nav_subjects">Subjects</string>
+    <string name="nav_progress">Progress</string>
+    <string name="nav_settings">Settings</string>
+
+    <string name="welcome_title">Welcome to StudyPath</string>
+    <string name="welcome_subtitle">Your offline-first personal study planner and learning space.</string>
+    <string name="local_lock_notice">This is a local app lock stored on your device, not an online account. Device-level access to an unlocked phone remains outside the app\'s control.</string>
+    <string name="no_sessions_today">No study sessions planned for today</string>
+    <string name="create_schedule">Create Schedule</string>
+    <string name="content_not_assigned">Content not assigned</string>
+    <string name="import_next_week">Import the next learning week</string>
+    <string name="add_learning_content">Add learning content</string>
+    <string name="youtube_offline_message">Internet connection required for this video</string>
+</resources>

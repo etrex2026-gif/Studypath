@@ -1,0 +1,6 @@
+{
+  "name": "StudyPath",
+  "description": "Offline-first personal study planner and multi-student learning app with local profiles, weekly schedules, JSON lesson packages, local TextToSpeech, and embedded YouTube lessons.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
