@@ -59,6 +59,11 @@ sealed class NoteBlock {
         val text: String,
     ) : NoteBlock()
 
+    data class Subheading(
+        override val blockId: String,
+        val text: String,
+    ) : NoteBlock()
+
     data class Paragraph(
         override val blockId: String,
         val text: String,
@@ -72,6 +77,31 @@ sealed class NoteBlock {
     data class NumberedList(
         override val blockId: String,
         val items: List<String>,
+    ) : NoteBlock()
+
+    data class Definition(
+        override val blockId: String,
+        val term: String,
+        val definition: String,
+    ) : NoteBlock()
+
+    data class Formula(
+        override val blockId: String,
+        val title: String,
+        val expression: String,
+        val explanation: String? = null,
+    ) : NoteBlock()
+
+    data class Example(
+        override val blockId: String,
+        val title: String,
+        val problem: String,
+        val solution: String,
+    ) : NoteBlock()
+
+    data class ImportantPoint(
+        override val blockId: String,
+        val text: String,
     ) : NoteBlock()
 }
 

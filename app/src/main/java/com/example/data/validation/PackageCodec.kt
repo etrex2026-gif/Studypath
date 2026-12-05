@@ -226,10 +226,43 @@ object PackageCodec {
                             if (text.isNullOrBlank()) errors.add("$bPath.text is missing.")
                             else noteBlocks.add(NoteBlock.Heading(blockId, text))
                         }
-                        "PARAGRAPH" -> {
+                        "SUBHEADING" -> {
                             val text = obj.stringOrNull("text")
                             if (text.isNullOrBlank()) errors.add("$bPath.text is missing.")
-                            else noteBlocks.add(NoteBlock.Paragraph(blockId, text))
+                            else noteBlocks.add(NoteBlock.Subheading(blockId, text))
+                        }
+                        "PARAGRAPH" -> {
+                            val text = obj.stringOrNull("text")
+                            if (text.isNullOrBlank()) {
+                                errors.add("$bPath.text is missing.")
+                            } else {
+                                val trimmed = text.trim()
+                                when {
+                                    trimmed.startsWith("Definition:", true) || trimmed.startsWith("ልዩ ፍቺ:", true) -> {
+                                        val parts = trimmed.substringAfter(":").split("—", limit = 2)
+                                        val term = parts.getOrNull(0)?.trim().orEmpty()
+                                        val def = parts.getOrNull(1)?.trim() ?: parts.getOrNull(0)?.trim().orEmpty()
+                                        noteBlocks.add(NoteBlock.Definition(blockId, term, def))
+                                    }
+                                    trimmed.startsWith("Formula:", true) || trimmed.startsWith("ቀመር:", true) -> {
+                                        val parts = trimmed.substringAfter(":").split("—", limit = 2)
+                                        val title = parts.getOrNull(0)?.trim().orEmpty()
+                                        val expr = parts.getOrNull(1)?.trim() ?: parts.getOrNull(0)?.trim().orEmpty()
+                                        noteBlocks.add(NoteBlock.Formula(blockId, title, expr))
+                                    }
+                                    trimmed.startsWith("Example:", true) || trimmed.startsWith("ምሳሌ:", true) -> {
+                                        val parts = trimmed.substringAfter(":").split("—", limit = 2)
+                                        val title = parts.getOrNull(0)?.trim().orEmpty()
+                                        val probSol = parts.getOrNull(1)?.trim() ?: ""
+                                        noteBlocks.add(NoteBlock.Example(blockId, title, probSol, ""))
+                                    }
+                                    trimmed.startsWith("Important:", true) || trimmed.startsWith("አስፈላጊ:", true) -> {
+                                        val impText = trimmed.substringAfter(":").trim()
+                                        noteBlocks.add(NoteBlock.ImportantPoint(blockId, impText))
+                                    }
+                                    else -> noteBlocks.add(NoteBlock.Paragraph(blockId, text))
+                                }
+                            }
                         }
                         "BULLET_LIST" -> {
                             val items = obj.arrOrNull("items")?.items?.mapNotNull { (it as? JsonValue.Str)?.value }
@@ -240,6 +273,31 @@ object PackageCodec {
                             val items = obj.arrOrNull("items")?.items?.mapNotNull { (it as? JsonValue.Str)?.value }
                             if (items.isNullOrEmpty()) errors.add("$bPath.items array is missing or empty.")
                             else noteBlocks.add(NoteBlock.NumberedList(blockId, items))
+                        }
+                        "DEFINITION" -> {
+                            val term = obj.stringOrNull("term").orEmpty()
+                            val def = obj.stringOrNull("definition").orEmpty()
+                            if (term.isBlank() || def.isBlank()) errors.add("$bPath requires term and definition.")
+                            else noteBlocks.add(NoteBlock.Definition(blockId, term, def))
+                        }
+                        "FORMULA" -> {
+                            val title = obj.stringOrNull("title").orEmpty()
+                            val expr = obj.stringOrNull("expression").orEmpty()
+                            val expl = obj.stringOrNull("explanation")
+                            if (expr.isBlank()) errors.add("$bPath expression is missing.")
+                            else noteBlocks.add(NoteBlock.Formula(blockId, title, expr, expl))
+                        }
+                        "EXAMPLE" -> {
+                            val title = obj.stringOrNull("title").orEmpty()
+                            val prob = obj.stringOrNull("problem").orEmpty()
+                            val sol = obj.stringOrNull("solution").orEmpty()
+                            if (prob.isBlank()) errors.add("$bPath problem is missing.")
+                            else noteBlocks.add(NoteBlock.Example(blockId, title, prob, sol))
+                        }
+                        "IMPORTANT" -> {
+                            val text = obj.stringOrNull("text")
+                            if (text.isNullOrBlank()) errors.add("$bPath.text is missing.")
+                            else noteBlocks.add(NoteBlock.ImportantPoint(blockId, text))
                         }
                         else -> errors.add("$bPath.type '${type ?: "null"}' is unsupported.")
                     }
@@ -615,6 +673,11 @@ object PackageCodec {
             "type" to StudyJson.str("HEADING"),
             "text" to StudyJson.str(block.text),
         )
+        is NoteBlock.Subheading -> StudyJson.objOf(
+            "blockId" to StudyJson.str(block.blockId),
+            "type" to StudyJson.str("SUBHEADING"),
+            "text" to StudyJson.str(block.text),
+        )
         is NoteBlock.Paragraph -> StudyJson.objOf(
             "blockId" to StudyJson.str(block.blockId),
             "type" to StudyJson.str("PARAGRAPH"),
@@ -629,6 +692,31 @@ object PackageCodec {
             "blockId" to StudyJson.str(block.blockId),
             "type" to StudyJson.str("NUMBERED_LIST"),
             "items" to StudyJson.arr(block.items.map { StudyJson.str(it) }),
+        )
+        is NoteBlock.Definition -> StudyJson.objOf(
+            "blockId" to StudyJson.str(block.blockId),
+            "type" to StudyJson.str("DEFINITION"),
+            "term" to StudyJson.str(block.term),
+            "definition" to StudyJson.str(block.definition),
+        )
+        is NoteBlock.Formula -> StudyJson.objOf(
+            "blockId" to StudyJson.str(block.blockId),
+            "type" to StudyJson.str("FORMULA"),
+            "title" to StudyJson.str(block.title),
+            "expression" to StudyJson.str(block.expression),
+            "explanation" to StudyJson.str(block.explanation),
+        )
+        is NoteBlock.Example -> StudyJson.objOf(
+            "blockId" to StudyJson.str(block.blockId),
+            "type" to StudyJson.str("EXAMPLE"),
+            "title" to StudyJson.str(block.title),
+            "problem" to StudyJson.str(block.problem),
+            "solution" to StudyJson.str(block.solution),
+        )
+        is NoteBlock.ImportantPoint -> StudyJson.objOf(
+            "blockId" to StudyJson.str(block.blockId),
+            "type" to StudyJson.str("IMPORTANT"),
+            "text" to StudyJson.str(block.text),
         )
     }
 

@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -213,6 +214,7 @@ fun LessonRunnerScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun NotesLessonBody(
     pkg: ContentPackage,
@@ -223,102 +225,496 @@ private fun NotesLessonBody(
     onComplete: (List<QuestionAnswerSnapshot>) -> Unit,
 ) {
     var markedCompleteOnly by remember { mutableStateOf(false) }
+    val scrollState = rememberScrollState()
+    var showToc by remember { mutableStateOf(false) }
+    val sheetState = rememberModalBottomSheetState()
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Text(
-            text = day.topic.ifBlank { pkg.title },
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-        )
-
-        content.noteBlocks.forEach { block ->
-            val ref = "block:${block.blockId}"
-            val isBookmarked = bookmarks.any {
-                it.packageId == pkg.packageId && it.dayId == day.dayId && it.blockOrPassageRef == ref
+    val tocItems = remember(content.noteBlocks) {
+        content.noteBlocks.mapNotNull { block ->
+            when (block) {
+                is NoteBlock.Heading -> block.blockId to block.text
+                is NoteBlock.Subheading -> block.blockId to block.text
+                else -> null
             }
-            val blockExcerpt = when (block) {
-                is NoteBlock.Heading -> block.text
-                is NoteBlock.Paragraph -> block.text
-                is NoteBlock.BulletList -> block.items.joinToString(" • ")
-                is NoteBlock.NumberedList -> block.items.joinToString(" • ")
-            }
+        }
+    }
 
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            // Chapter Header Banner
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)),
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = pkg.subjectName,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        if (tocItems.isNotEmpty()) {
+                            TextButton(onClick = { showToc = true }) {
+                                Icon(Icons.Default.MenuBook, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Contents (${tocItems.size})")
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = day.topic.ifBlank { pkg.title },
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 4.dp),
+                        thickness = 2.dp,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
+                    )
+
+                    Text(
+                        text = "Digital Textbook Chapter • Continuous Reading Mode",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            // Continuous Textbook Body Blocks (No separate cards per note!)
+            content.noteBlocks.forEach { block ->
+                val ref = "block:${block.blockId}"
+                val isBookmarked = bookmarks.any {
+                    it.packageId == pkg.packageId && it.dayId == day.dayId && it.blockOrPassageRef == ref
+                }
+                val blockExcerpt = when (block) {
+                    is NoteBlock.Heading -> block.text
+                    is NoteBlock.Subheading -> block.text
+                    is NoteBlock.Paragraph -> block.text
+                    is NoteBlock.BulletList -> block.items.joinToString(" • ")
+                    is NoteBlock.NumberedList -> block.items.joinToString(" • ")
+                    is NoteBlock.Definition -> "${block.term}: ${block.definition}"
+                    is NoteBlock.Formula -> "${block.title}: ${block.expression}"
+                    is NoteBlock.Example -> "${block.title}: ${block.problem}"
+                    is NoteBlock.ImportantPoint -> block.text
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
                 ) {
                     Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        when (block) {
-                            is NoteBlock.Heading -> Text(
-                                text = block.text,
-                                style = MaterialTheme.typography.titleLarge,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            is NoteBlock.Paragraph -> Text(
-                                text = block.text,
-                                style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp),
-                            )
-                            is NoteBlock.BulletList -> block.items.forEach { item ->
-                                Text(
-                                    text = "• $item",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    modifier = Modifier.padding(start = 6.dp),
-                                )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Box(modifier = Modifier.weight(1f)) {
+                                renderTextbookBlock(block)
                             }
-                            is NoteBlock.NumberedList -> block.items.forEachIndexed { idx, item ->
-                                Text(
-                                    text = "${idx + 1}. $item",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    modifier = Modifier.padding(start = 6.dp),
+                            IconButton(
+                                onClick = { onToggleBookmark(ref, day.topic, blockExcerpt) },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (isBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                                    contentDescription = "Bookmark section",
+                                    tint = if (isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                    modifier = Modifier.size(20.dp),
                                 )
                             }
                         }
                     }
-                    IconButton(
-                        onClick = { onToggleBookmark(ref, day.topic, blockExcerpt) },
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+            Spacer(Modifier.height(12.dp))
+
+            if (content.questions.isNotEmpty()) {
+                Text(
+                    text = "Chapter Knowledge Check",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                QuestionFlowSection(
+                    questions = content.questions,
+                    onSubmitAttempt = onComplete,
+                )
+            } else {
+                Button(
+                    onClick = {
+                        markedCompleteOnly = true
+                        onComplete(emptyList())
+                    },
+                    enabled = !markedCompleteOnly,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(if (markedCompleteOnly) "Chapter Completed" else "Mark Chapter Completed")
+                }
+            }
+        }
+    }
+
+    if (showToc) {
+        ModalBottomSheet(
+            onDismissRequest = { showToc = false },
+            sheetState = sheetState,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Text(
+                    text = "Table of Contents",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                )
+                HorizontalDivider()
+                if (tocItems.isEmpty()) {
+                    Text("No section headings found in this chapter.", style = MaterialTheme.typography.bodyMedium)
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 360.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(
-                            imageVector = if (isBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                            contentDescription = if (isBookmarked) "Remove note bookmark" else "Bookmark note",
-                            tint = if (isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tocItems.forEachIndexed { idx, (_, title) ->
+                            Surface(
+                                onClick = { showToc = false },
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "${idx + 1}.",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    Text(
+                                        text = title,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun renderTextbookBlock(block: NoteBlock) {
+    when (block) {
+        is NoteBlock.Heading -> {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = block.text,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f),
+                )
+            }
+        }
+        is NoteBlock.Subheading -> {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = block.text,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+        is NoteBlock.Paragraph -> {
+            Text(
+                text = block.text,
+                style = MaterialTheme.typography.bodyLarge.copy(
+                    fontSize = 17.sp,
+                    lineHeight = 28.sp,
+                ),
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f),
+            )
+        }
+        is NoteBlock.BulletList -> {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                block.items.forEach { item ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        Text("•", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = item,
+                            style = MaterialTheme.typography.bodyLarge.copy(
+                                fontSize = 16.sp,
+                                lineHeight = 26.sp,
+                            ),
+                            modifier = Modifier.weight(1f),
                         )
                     }
                 }
             }
         }
-
-        if (content.questions.isNotEmpty()) {
-            HorizontalDivider()
-            QuestionFlowSection(
-                questions = content.questions,
-                onSubmitAttempt = onComplete,
-            )
-        } else {
-            Button(
-                onClick = {
-                    markedCompleteOnly = true
-                    onComplete(emptyList())
-                },
-                enabled = !markedCompleteOnly,
-                modifier = Modifier.fillMaxWidth(),
+        is NoteBlock.NumberedList -> {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                block.items.forEachIndexed { idx, item ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        Text(
+                            text = "${idx + 1}.",
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = item,
+                            style = MaterialTheme.typography.bodyLarge.copy(
+                                fontSize = 16.sp,
+                                lineHeight = 26.sp,
+                            ),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        }
+        is NoteBlock.Definition -> {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
             ) {
-                Text(if (markedCompleteOnly) "Notes Completed" else "Mark Notes Completed")
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    Box(
+                        modifier = Modifier
+                            .width(5.dp)
+                            .fillMaxHeight()
+                            .background(MaterialTheme.colorScheme.primary),
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.Default.MenuBook,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = "DEFINITION: ${block.term}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        Text(
+                            text = block.definition,
+                            style = MaterialTheme.typography.bodyLarge.copy(
+                                fontSize = 16.sp,
+                                lineHeight = 26.sp,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        is NoteBlock.Formula -> {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.3f)),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (block.title.isNotBlank()) {
+                        Text(
+                            text = block.title.uppercase(),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.secondary,
+                        )
+                    }
+                    Text(
+                        text = block.expression,
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp,
+                        ),
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    if (!block.explanation.isNullOrBlank()) {
+                        Text(
+                            text = block.explanation,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+        is NoteBlock.Example -> {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                        ) {
+                            Text(
+                                text = " EXAMPLE ",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                        if (block.title.isNotBlank()) {
+                            Text(
+                                text = block.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                    Text(
+                        text = block.problem,
+                        style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp),
+                    )
+                    if (block.solution.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = "Solution:",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                Text(
+                                    text = block.solution,
+                                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 24.sp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        is NoteBlock.ImportantPoint -> {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.2f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.3f)),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Icon(
+                        Icons.Default.Lightbulb,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(24.dp),
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = "IMPORTANT",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                        Text(
+                            text = block.text,
+                            style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp),
+                        )
+                    }
+                }
             }
         }
     }
@@ -478,59 +874,67 @@ private fun ReadingLessonBody(
             }
         }
 
-        // Passages
+        // Passages as Continuous Digital Textbook Document
         content.passages.forEach { passage ->
             val ref = "passage:${passage.passageId}"
             val isBookmarked = bookmarks.any {
                 it.packageId == pkg.packageId && it.dayId == day.dayId && it.blockOrPassageRef == ref
             }
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(passage.title, style = MaterialTheme.typography.headlineSmall)
-                            val meta = listOfNotNull(
-                                passage.level,
-                                passage.estimatedReadingMinutes?.let { "$it min read" },
-                            ).joinToString(" • ")
-                            if (meta.isNotBlank()) {
-                                Text(
-                                    text = meta,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.secondary,
-                                )
-                            }
-                        }
-                        IconButton(onClick = {
-                            onToggleBookmark(ref, passage.title, passage.body)
-                        }) {
-                            Icon(
-                                imageVector = if (isBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                                contentDescription = "Bookmark passage",
-                                tint = if (isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = passage.title,
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        val meta = listOfNotNull(
+                            passage.level,
+                            passage.estimatedReadingMinutes?.let { "$it min read" },
+                        ).joinToString(" • ")
+                        if (meta.isNotBlank()) {
+                            Text(
+                                text = meta,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.secondary,
                             )
                         }
                     }
-
-                    passage.body.split("\n").filter { it.isNotBlank() }.forEach { para ->
-                        Text(
-                            text = para,
-                            style = MaterialTheme.typography.bodyLarge.copy(
-                                fontSize = 17.sp,
-                                lineHeight = 28.sp,
-                            ),
+                    IconButton(onClick = {
+                        onToggleBookmark(ref, passage.title, passage.body)
+                    }) {
+                        Icon(
+                            imageVector = if (isBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                            contentDescription = "Bookmark passage",
+                            tint = if (isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                         )
                     }
+                }
+
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
+                )
+
+                passage.body.split("\n").filter { it.isNotBlank() }.forEach { para ->
+                    Text(
+                        text = para,
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            fontSize = 17.sp,
+                            lineHeight = 28.sp,
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f),
+                    )
                 }
             }
         }
