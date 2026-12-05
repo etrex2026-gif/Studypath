@@ -1,6 +1,7 @@
 package com.example.domain.model
 
 import com.example.util.StudyDate
+import com.example.util.StudyTime
 import com.example.util.StudyWeekday
 
 data class ContentPackage(
@@ -26,6 +27,9 @@ data class PackageDay(
     val dateOverride: StudyDate? = null,
     val restDay: Boolean = false,
     val topic: String = "",
+    val startTime: StudyTime? = null,
+    val endTime: StudyTime? = null,
+    val durationMinutes: Int? = null,
     val content: DayContent = DayContent.EmptyRestContent,
 )
 
@@ -120,6 +124,7 @@ data class SpellingWord(
     val amharicMeaning: String,
     val englishDefinition: String? = null,
     val exampleSentence: String,
+    val exampleSentenceAmharic: String? = null,
     val additionalExamples: List<String> = emptyList(),
     val caseInsensitiveSpelling: Boolean = true,
 )

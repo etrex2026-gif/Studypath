@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -94,9 +95,29 @@ fun CreateEditSectionScreen(
         packages.filter { it.learningMode == learningMode }
     }
 
-    LaunchedEffect(learningMode) {
-        if (selectedPackageId != null && matchingPackages.none { it.packageId == selectedPackageId }) {
-            selectedPackageId = null
+    LaunchedEffect(selectedPackageId) {
+        if (selectedPackageId != null) {
+            packages.find { it.packageId == selectedPackageId }?.let { pkg ->
+                learningMode = pkg.learningMode
+                if (sectionName.isBlank()) {
+                    sectionName = pkg.title
+                }
+                val matchingSub = activeSubjects.find { it.name.equals(pkg.subjectName, ignoreCase = true) }
+                if (matchingSub != null) {
+                    selectedSubjectId = matchingSub.subjectId
+                }
+                val activeDays = pkg.days.filter { !it.restDay }
+                if (activeDays.isNotEmpty()) {
+                    selectedWeekdays = activeDays.map { it.dayKey }.distinct().sortedBy { it.dayIndexMondayFirst }
+                    val firstDay = activeDays.firstOrNull()
+                    if (firstDay?.startTime != null) {
+                        startTime = firstDay.startTime
+                    }
+                    if (firstDay?.endTime != null) {
+                        endTime = firstDay.endTime
+                    }
+                }
+            }
         }
     }
 
@@ -124,13 +145,99 @@ fun CreateEditSectionScreen(
             OutlinedTextField(
                 value = sectionName,
                 onValueChange = { sectionName = it },
-                label = { Text("Section Name") },
-                placeholder = { Text("e.g., English Reading") },
+                label = { Text("Schedule Name / Section Name") },
+                placeholder = { Text("e.g., My Mathematics Plan") },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("section_name_input"),
             )
+
+            // Content Package Selection (JSON Source of Truth)
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Dataset, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Text("1. Select Imported JSON Package", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        }
+                        TextButton(onClick = onImportPackageClick) {
+                            Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Import JSON")
+                        }
+                    }
+
+                    if (packages.isEmpty()) {
+                        Text(
+                            "No JSON packages imported yet. Tap 'Import JSON' above to load your study content.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    } else {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            FilterChip(
+                                selected = selectedPackageId == null,
+                                onClick = { selectedPackageId = null },
+                                label = { Text("Manual Setup (No Package)") },
+                            )
+                            packages.forEach { pkg ->
+                                FilterChip(
+                                    selected = selectedPackageId == pkg.packageId,
+                                    onClick = { selectedPackageId = pkg.packageId },
+                                    label = { Text("${pkg.title} (${pkg.learningMode.shortLabel})") },
+                                )
+                            }
+                        }
+
+                        val selectedPkg = packages.find { it.packageId == selectedPackageId }
+                        if (selectedPkg != null) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f),
+                                shape = RoundedCornerShape(8.dp),
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        text = "Package Source: ${selectedPkg.title}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                    Text(
+                                        text = "Subject: ${selectedPkg.subjectName} • Mode: ${selectedPkg.learningMode.label} • Active Days: ${selectedPkg.days.count { !it.restDay }}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Text(
+                                        text = "All schedule details, times, topics, and lessons are automatically configured from JSON.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
             // Subject Selector + Inline Creation
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -318,56 +425,7 @@ fun CreateEditSectionScreen(
                 }
             }
 
-            // Content Package Selection (matching learningMode)
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            "Content Package (${learningMode.shortLabel})",
-                            style = MaterialTheme.typography.titleSmall,
-                        )
-                        TextButton(onClick = onImportPackageClick) {
-                            Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Import JSON")
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        FilterChip(
-                            selected = selectedPackageId == null,
-                            onClick = { selectedPackageId = null },
-                            label = { Text("Leave unassigned") },
-                        )
-                        matchingPackages.forEach { pkg ->
-                            FilterChip(
-                                selected = selectedPackageId == pkg.packageId,
-                                onClick = { selectedPackageId = pkg.packageId },
-                                label = { Text(pkg.title) },
-                            )
-                        }
-                    }
-                    if (matchingPackages.isEmpty()) {
-                        Text(
-                            "No imported ${learningMode.label} packages yet. You can save now and attach one later.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
+
 
             // Reminder Settings
             Card(

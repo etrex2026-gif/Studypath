@@ -148,6 +148,16 @@ object PackageCodec {
                 DayContent.EmptyRestContent
             }
 
+            var startTime: StudyTime? = null
+            if (dayObj.hasKey("startTime") && !dayObj.isNull("startTime")) {
+                startTime = StudyTime.parseOrNull(dayObj.stringOrNull("startTime"))
+            }
+            var endTime: StudyTime? = null
+            if (dayObj.hasKey("endTime") && !dayObj.isNull("endTime")) {
+                endTime = StudyTime.parseOrNull(dayObj.stringOrNull("endTime"))
+            }
+            val durationMinutes = dayObj.intOrNull("durationMinutes")
+
             if (dayKey != null && seqNum != null && restDay != null) {
                 parsedDays.add(
                     PackageDay(
@@ -157,6 +167,9 @@ object PackageCodec {
                         dateOverride = dateOverride,
                         restDay = restDay,
                         topic = topic,
+                        startTime = startTime,
+                        endTime = endTime,
+                        durationMinutes = durationMinutes,
                         content = dayContent,
                     )
                 )
@@ -379,6 +392,7 @@ object PackageCodec {
 
                     val pronunciation = obj.stringOrNull("pronunciation")?.trim()?.takeIf { it.isNotEmpty() }
                     val englishDef = obj.stringOrNull("englishDefinition")?.trim()?.takeIf { it.isNotEmpty() }
+                    val exampleAmharic = obj.stringOrNull("exampleSentenceAmharic")?.trim()?.takeIf { it.isNotEmpty() }
                     val additional = obj.arrOrNull("additionalExamples")?.items
                         ?.mapNotNull { (it as? JsonValue.Str)?.value?.trim() }
                         ?.filter { it.isNotEmpty() }
@@ -394,6 +408,7 @@ object PackageCodec {
                                 amharicMeaning = amharic,
                                 englishDefinition = englishDef,
                                 exampleSentence = example,
+                                exampleSentenceAmharic = exampleAmharic,
                                 additionalExamples = additional,
                                 caseInsensitiveSpelling = caseInsensitive,
                             )
@@ -619,6 +634,9 @@ object PackageCodec {
         "dateOverride" to StudyJson.str(day.dateOverride?.toIsoString()),
         "restDay" to StudyJson.bool(day.restDay),
         "topic" to StudyJson.str(day.topic),
+        "startTime" to StudyJson.str(day.startTime?.toIsoString()),
+        "endTime" to StudyJson.str(day.endTime?.toIsoString()),
+        "durationMinutes" to StudyJson.num(day.durationMinutes),
         "content" to contentToJson(day.content),
     )
 
@@ -649,6 +667,7 @@ object PackageCodec {
                     "amharicMeaning" to StudyJson.str(w.amharicMeaning),
                     "englishDefinition" to StudyJson.str(w.englishDefinition),
                     "exampleSentence" to StudyJson.str(w.exampleSentence),
+                    "exampleSentenceAmharic" to StudyJson.str(w.exampleSentenceAmharic),
                     "additionalExamples" to StudyJson.arr(w.additionalExamples.map { StudyJson.str(it) }),
                     "caseInsensitiveSpelling" to StudyJson.bool(w.caseInsensitiveSpelling),
                 )

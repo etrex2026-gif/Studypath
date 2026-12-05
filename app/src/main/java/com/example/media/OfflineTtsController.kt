@@ -29,6 +29,7 @@ data class TtsUiState(
     val playbackState: TtsPlaybackState = TtsPlaybackState.IDLE,
     val currentChunkIndex: Int = 0,
     val totalChunks: Int = 0,
+    val activeHighlightRange: IntRange? = null,
     val availableOfflineVoices: List<TtsVoiceOption> = emptyList(),
     val selectedVoiceName: String? = null,
     val speechRate: Float = 1.0f,
@@ -47,6 +48,7 @@ class OfflineTtsController(private val context: Context) {
 
     private var tts: TextToSpeech? = null
     private var chunks: List<String> = emptyList()
+    private var chunkOffsets: List<Int> = emptyList()
     private var activeLocale: Locale = Locale.ENGLISH
 
     private val _state = MutableStateFlow(TtsUiState())
@@ -80,12 +82,27 @@ class OfflineTtsController(private val context: Context) {
                         }
                     }
 
+                    override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
+                        val idx = utteranceId?.removePrefix("chunk_")?.toIntOrNull()
+                        if (idx != null && start >= 0 && end > start) {
+                            val chunkOffset = chunkOffsets.getOrNull(idx) ?: 0
+                            val absStart = chunkOffset + start
+                            val absEnd = chunkOffset + end
+                            _state.value = _state.value.copy(
+                                currentChunkIndex = idx,
+                                activeHighlightRange = absStart..absEnd,
+                                playbackState = TtsPlaybackState.SPEAKING,
+                            )
+                        }
+                    }
+
                     override fun onDone(utteranceId: String?) {
                         val idx = utteranceId?.removePrefix("chunk_")?.toIntOrNull() ?: return
                         if (idx >= chunks.lastIndex && _state.value.playbackState == TtsPlaybackState.SPEAKING) {
                             _state.value = _state.value.copy(
                                 playbackState = TtsPlaybackState.IDLE,
                                 currentChunkIndex = 0,
+                                activeHighlightRange = null,
                             )
                         }
                     }
@@ -94,6 +111,7 @@ class OfflineTtsController(private val context: Context) {
                     override fun onError(utteranceId: String?) {
                         _state.value = _state.value.copy(
                             playbackState = TtsPlaybackState.IDLE,
+                            activeHighlightRange = null,
                             errorMessage = "Offline speech playback encountered an error. Check installed speech voices in Android Settings.",
                         )
                     }
@@ -230,9 +248,17 @@ class OfflineTtsController(private val context: Context) {
 
     fun speakPassage(text: String) {
         chunks = splitIntoSentences(text)
+        val offsets = mutableListOf<Int>()
+        var currentOffset = 0
+        for (chunk in chunks) {
+            offsets.add(currentOffset)
+            currentOffset += chunk.length + 1
+        }
+        chunkOffsets = offsets
         _state.value = _state.value.copy(
             currentChunkIndex = 0,
             totalChunks = chunks.size,
+            activeHighlightRange = null,
             errorMessage = null,
         )
         speakFromIndex(0)
@@ -240,9 +266,11 @@ class OfflineTtsController(private val context: Context) {
 
     fun speakWord(word: String) {
         chunks = listOf(word.trim())
+        chunkOffsets = listOf(0)
         _state.value = _state.value.copy(
             currentChunkIndex = 0,
             totalChunks = 1,
+            activeHighlightRange = null,
             errorMessage = null,
         )
         speakFromIndex(0)
@@ -251,7 +279,7 @@ class OfflineTtsController(private val context: Context) {
     fun pause() {
         if (_state.value.playbackState == TtsPlaybackState.SPEAKING) {
             tts?.stop()
-            _state.value = _state.value.copy(playbackState = TtsPlaybackState.PAUSED)
+            _state.value = _state.value.copy(playbackState = TtsPlaybackState.PAUSED, activeHighlightRange = null)
         }
     }
 
@@ -271,6 +299,7 @@ class OfflineTtsController(private val context: Context) {
         _state.value = _state.value.copy(
             playbackState = TtsPlaybackState.IDLE,
             currentChunkIndex = 0,
+            activeHighlightRange = null,
         )
     }
 

@@ -91,11 +91,28 @@ fun YouTubeEmbedPlayer(
                     )
                 }
                 playerErrorMessage != null -> {
-                    InAppVideoMessage(
-                        icon = Icons.Default.PlayDisabled,
-                        title = "Video unavailable inside player",
-                        message = playerErrorMessage!!,
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(16.dp),
+                    ) {
+                        InAppVideoMessage(
+                            icon = Icons.Default.PlayDisabled,
+                            title = "Video unavailable inside player",
+                            message = playerErrorMessage!!,
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                playerErrorMessage = null
+                                isPlayerReady = false
+                                webViewRef?.reload()
+                            },
+                        ) {
+                            Icon(Icons.Default.Replay, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Retry Video")
+                        }
+                    }
                 }
                 else -> {
                     YouTubeWebView(

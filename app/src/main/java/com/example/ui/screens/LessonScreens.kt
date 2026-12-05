@@ -17,6 +17,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -926,14 +928,17 @@ private fun ReadingLessonBody(
                     color = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
                 )
 
-                passage.body.split("\n").filter { it.isNotBlank() }.forEach { para ->
-                    Text(
-                        text = para,
-                        style = MaterialTheme.typography.bodyLarge.copy(
-                            fontSize = 17.sp,
-                            lineHeight = 28.sp,
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f),
+                var currentCursor = 0
+                val paragraphs = passage.body.split("\n").filter { it.isNotBlank() }.map { para ->
+                    val start = passage.body.indexOf(para, currentCursor)
+                    currentCursor = start + para.length
+                    ParagraphTextInfo(para, start)
+                }
+
+                paragraphs.forEach { paraInfo ->
+                    HighlightedParagraph(
+                        paragraphText = paraInfo,
+                        activeRange = ttsState.activeHighlightRange,
                     )
                 }
             }
@@ -1004,6 +1009,72 @@ private fun ReadingLessonBody(
 }
 
 private fun OfflineTtsController.setPitch(pitch: Float) = setSpeechPitch(pitch)
+
+data class ParagraphTextInfo(
+    val text: String,
+    val absoluteStart: Int,
+)
+
+@Composable
+private fun HighlightedParagraph(
+    paragraphText: ParagraphTextInfo,
+    activeRange: IntRange?,
+) {
+    val primaryContainer = MaterialTheme.colorScheme.primaryContainer
+    val onPrimaryContainer = MaterialTheme.colorScheme.onPrimaryContainer
+    val onSurface = MaterialTheme.colorScheme.onSurface
+
+    val words = remember(paragraphText.text) {
+        val list = mutableListOf<Triple<String, Int, Int>>()
+        val matcher = Regex("\\S+").findAll(paragraphText.text)
+        for (m in matcher) {
+            list.add(Triple(m.value, m.range.first, m.range.last + 1))
+        }
+        list
+    }
+
+    val annotatedString = remember(paragraphText.text, activeRange, primaryContainer, onPrimaryContainer, onSurface) {
+        buildAnnotatedString {
+            var lastIdx = 0
+            val absStart = paragraphText.absoluteStart
+            for ((word, localStart, localEnd) in words) {
+                if (localStart > lastIdx) {
+                    append(paragraphText.text.substring(lastIdx, localStart))
+                }
+                val wordAbsStart = absStart + localStart
+                val wordAbsEnd = absStart + localEnd
+                val isHighlighted = activeRange != null && (
+                    wordAbsStart in activeRange ||
+                        wordAbsEnd in activeRange ||
+                        (wordAbsStart <= activeRange.first && wordAbsEnd >= activeRange.last)
+                )
+
+                pushStyle(
+                    SpanStyle(
+                        background = if (isHighlighted) primaryContainer else Color.Transparent,
+                        color = if (isHighlighted) onPrimaryContainer else onSurface.copy(alpha = 0.9f),
+                        fontWeight = if (isHighlighted) FontWeight.Bold else FontWeight.Normal,
+                    )
+                )
+                append(word)
+                pop()
+                lastIdx = localEnd
+            }
+            if (lastIdx < paragraphText.text.length) {
+                append(paragraphText.text.substring(lastIdx))
+            }
+        }
+    }
+
+    Text(
+        text = annotatedString,
+        style = MaterialTheme.typography.bodyLarge.copy(
+            fontSize = 17.sp,
+            lineHeight = 28.sp,
+        ),
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
 
 @Composable
 private fun SpellingLessonBody(
@@ -1199,6 +1270,27 @@ private fun SpellingLessonBody(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (!word.exampleSentenceAmharic.isNullOrBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.4f),
+                            shape = RoundedCornerShape(8.dp),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text("Amharic Example Meaning", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onTertiaryContainer)
+                                Text(
+                                    text = if (hideWord && lastCheckPassed == null) "••••••••••••" else word.exampleSentenceAmharic,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                        }
+                    }
                     word.additionalExamples.forEach { ex ->
                         Text(
                             text = "• ${if (hideWord && lastCheckPassed == null) maskWord(ex, word.word) else ex}",
